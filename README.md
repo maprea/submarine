@@ -23,7 +23,7 @@ It runs on an Arduino Nano and a DFPlayer Mini module, is powered by two recharg
 ## Features
 
 - Screen-free, big-button interface
-- PREV / PLAY-PAUSE / NEXT navigation
+- PREV / PLAY-PAUSE / NEXT navigation (PREV restarts the current track once it's past the first few seconds)
 - 5 shortcut buttons — jump directly to a favourite track
 - Long-press PREV or NEXT to adjust volume
 - Auto-sleep after 5 minutes of inactivity; wake with PLAY/PAUSE
@@ -140,15 +140,25 @@ The firmware auto-detects the highest track number on startup — you can add so
 
 ## Customising the Favourite Buttons
 
-The 5 FAV buttons jump directly to a specific track number. Edit the array at the top of `submarine.ino`:
+The 5 FAV buttons jump directly to a specific track number. Each button can hold **up to 5 different songs**, selected by how many times you press it in quick succession (within `MULTI_PRESS_MS`, default 2 s): one press plays the first song, two presses the second, and so on. Edit the array at the top of `submarine.ino`:
 
 ```cpp
-const uint16_t FAV_SONGS[5] = {1, 5, 10, 15, 20};
-//                              ^  ^   ^   ^   ^
-//                             FAV1 FAV2  FAV3 FAV4 FAV5
+const uint16_t FAV_SONGS[FAV_ROWS][NUM_FAV] = {
+//    FAV1 FAV2 FAV3 FAV4 FAV5
+    {  1,   5,  10,  15,  20 },   // 1× press
+    {  2,   6,  11,  16,  21 },   // 2× press
+    {  0,   0,   0,   0,   0 },   // 3× press
+    {  0,   0,   0,   0,   0 },   // 4× press
+    {  0,   0,   0,   0,   0 },   // 5× press
+};
 ```
 
-Each number corresponds to the 4-digit prefix of the file you want. So `5` → `0005_Octopus's Garden.mp3`.
+- **Rows** = press count (top row = single press, next row = double press, …).
+- **Columns** = the five FAV buttons (FAV1 … FAV5).
+- Each number is the 4-digit prefix of the file you want. So `5` → `0005_Octopus's Garden.mp3`.
+- A `0` means "not set" — pressing that many times falls back to the single-press song in the top row. This is why the unused rows above are all `0`.
+
+So with the example above, pressing FAV1 once plays track `1`; pressing it twice within 2 seconds plays track `2`; pressing it three or more times falls back to track `1`.
 
 You can also tweak these constants near the top of the file:
 
@@ -157,6 +167,8 @@ You can also tweak these constants near the top of the file:
 | `VOLUME_DEFAULT` | 20 | Starting volume (0–30) |
 | `INACTIVITY_TIMEOUT` | 300000 | ms before auto-sleep (5 min) |
 | `LONG_PRESS_VOL` | 1000 | ms hold before volume changes |
+| `PREV_RESTART_MS` | 5000 | ms into a track after which PREV restarts it instead of going back |
+| `MULTI_PRESS_MS` | 2000 | max gap between FAV presses counted as one sequence |
 
 ---
 
@@ -174,11 +186,12 @@ You can also tweak these constants near the top of the file:
 
 | Button | Short press | Long press (hold > 1 s) |
 |--------|-------------|-------------------------|
-| PREV | Previous track | Volume down (steps every 0.5 s) |
+| PREV | Previous track, or restart current track (see below) | Volume down (steps every 0.5 s) |
 | PLAY/PAUSE | Play / Pause | — |
 | NEXT | Next track | Volume up (steps every 0.5 s) |
-| FAV 1–5 | Jump to favourite track | — |
+| FAV 1–5 | Jump to favourite track (press 2× quickly for a second song) | — |
 
+- **PREV** behaves like a typical music player: press it within the first **5 seconds** of a track to skip to the *previous* track, or press it later to *restart the current* track from the beginning. (On the very first track, PREV always restarts it.)
 - After the last track, playback stops and the inactivity timer starts.
 - After 5 minutes of being paused or idle the box goes to sleep (very low power draw).
 - Press **PLAY/PAUSE** to wake it; it resumes the last track it was on.

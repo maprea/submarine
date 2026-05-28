@@ -3,12 +3,24 @@
 #include <avr/sleep.h>
 
 // ── Configurable ──────────────────────────────────────────────────────────────
-const uint16_t FAV_SONGS[5]         = {1, 5, 10, 15, 20}; // edit for your tracks
+const uint8_t  NUM_FAV              = 5;
+const uint8_t  FAV_ROWS             = 5;        // press-count levels (1x..5x)
+const uint32_t MULTI_PRESS_MS       = 2000UL;   // max gap between presses in one sequence
+// rows = press count (row 0 = single press), columns = FAV1..FAV5
+// 0 = not registered → falls back to row 0 for that button
+const uint16_t FAV_SONGS[FAV_ROWS][NUM_FAV] = {
+    { 1,  5, 10, 15, 20},   // 1x press
+    { 2,  6, 11, 16, 21},   // 2x press (edit for your tracks)
+    { 0,  0,  0,  0,  0},   // 3x press (0 = fallback to 1x)
+    { 0,  0,  0,  0,  0},   // 4x press
+    { 0,  0,  0,  0,  0},   // 5x press
+};
 const uint32_t NEXT_SILENCE         = 2000UL;   // ms gap between songs
 const uint32_t INACTIVITY_TIMEOUT   = 300000UL; // ms inactive before sleep
 const uint8_t  DEBOUNCE_MS          = 50;
 const uint8_t  VOLUME_DEFAULT       = 20;       // DFPlayer volume 0–30
 const uint32_t LONG_PRESS_VOL       = 1000UL;   // ms: enter volume mode above this
+const uint32_t PREV_RESTART_MS      = 5000UL;   // ms: PREV after this into a song restarts it
 
 // ── Pins ──────────────────────────────────────────────────────────────────────
 // DFPlayer: SoftwareSerial — D10 (RX ← DFPlayer TX) / D11 (TX → DFPlayer RX, via voltage divider)
@@ -53,6 +65,11 @@ unsigned long lastReleaseMillis[NUM_BTNS];
 bool          pressConfirmed[NUM_BTNS];
 bool          btnLongPress[NUM_BTNS];
 uint8_t       volStepCount[NUM_BTNS];
+
+// Per-FAV multi-press tracking: presses within MULTI_PRESS_MS accumulate into a
+// sequence; the count selects the song row (count N → row N-1, fallback to row 0).
+uint8_t       favPressCount[NUM_FAV];
+unsigned long favLastPressMillis[NUM_FAV];
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 uint16_t nextSong() { return currentSong + 1; }
@@ -105,7 +122,14 @@ void handleDFPlayer() {
 void dispatchShortPress(uint8_t pin) {
     unsigned long now = millis();
     if (pin == PIN_PREV) {
-        if (currentSong > 1) playTrack(prevSong());
+        lastNavDir = 0;
+        if (now - songStartMillis >= PREV_RESTART_MS) {
+            playTrack(currentSong);          // past window → restart current song
+        } else if (currentSong > 1) {
+            playTrack(prevSong());           // within window → previous song
+        } else {
+            playTrack(currentSong);          // already first song → restart it
+        }
 
     } else if (pin == PIN_PLAYPAUSE) {
         if (isPlaying) {
@@ -124,8 +148,19 @@ void dispatchShortPress(uint8_t pin) {
         if (currentSong < maxSong) { lastNavDir = 1; playTrack(nextSong()); }
 
     } else {
+        uint8_t idx = pin - PIN_FAV1;
+        // Accumulate presses within the child-proof window; otherwise start fresh.
+        if (now - favLastPressMillis[idx] <= MULTI_PRESS_MS && favPressCount[idx] < 255)
+            favPressCount[idx]++;
+        else
+            favPressCount[idx] = 1;
+        favLastPressMillis[idx] = now;
+
+        uint8_t row = favPressCount[idx] - 1;
+        if (row >= FAV_ROWS || FAV_SONGS[row][idx] == 0) row = 0; // fallback to primary
+
         lastNavDir = 0;
-        playTrack(FAV_SONGS[pin - PIN_FAV1]);
+        playTrack(FAV_SONGS[row][idx]);
     }
 }
 
@@ -239,6 +274,11 @@ void setup() {
         pressConfirmed[i]    = false;
         btnLongPress[i]      = false;
         volStepCount[i]      = 0;
+    }
+
+    for (uint8_t i = 0; i < NUM_FAV; i++) {
+        favPressCount[i]      = 0;
+        favLastPressMillis[i] = 0;
     }
 
     dfSerial.begin(9600);
